@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Web Embed</title>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden;
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; background: #fff; }
+
+  /* Setup screen */
+  #setup { display: none; height: 100%; box-sizing: border-box; padding: 24px;
+    flex-direction: column; justify-content: center; gap: 12px; background: #f6f6f4; }
+  #setup h1 { margin: 0; font-size: 18px; font-weight: 600; color: #222; }
+  #setup p { margin: 0; font-size: 13px; color: #555; line-height: 1.4; }
+  #setup .row { display: flex; gap: 8px; }
+  #url { flex: 1; font-size: 14px; padding: 8px 10px; border: 1px solid #bbb; border-radius: 6px; }
+  button { font-size: 13px; padding: 8px 14px; border: 1px solid #999; border-radius: 6px;
+    background: #fff; cursor: pointer; }
+  button.primary { background: #2b5797; color: #fff; border-color: #2b5797; }
+  #msg { font-size: 13px; color: #b00020; min-height: 1em; }
+
+  /* Viewer */
+  #viewer { display: none; position: relative; width: 100%; height: 100%; overflow: hidden; }
+  #frame { border: 0; position: absolute; top: 0; left: 0; transform-origin: 0 0; background: #fff; }
+
+  /* Small toolbar: hidden until the mouse is near the top edge */
+  #bar { position: absolute; top: 0; right: 0; display: flex; gap: 4px; padding: 6px;
+    background: rgba(255,255,255,0.92); border-bottom-left-radius: 8px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.2); opacity: 0; transition: opacity 0.2s; z-index: 2; }
+  #hotzone { position: absolute; top: 0; left: 0; right: 0; height: 28px; z-index: 1; }
+  #hotzone:hover + #bar, #bar:hover { opacity: 1; }
+  #bar button { padding: 4px 9px; font-size: 12px; }
+  #zoomlabel { font-size: 12px; align-self: center; min-width: 38px; text-align: center; }
+</style>
+</head>
+<body>
+
+<div id="setup">
+  <h1>Web Embed</h1>
+  <p>Paste the address of the website to show on this slide.</p>
+  <div class="row">
+    <input id="url" type="text" placeholder="https://www.sefaria.org" autocomplete="off">
+    <button class="primary" id="go">Show</button>
+  </div>
+  <div class="row">
+    <button id="cancel" style="display:none">Cancel</button>
+  </div>
+  <div id="msg"></div>
+  <p>Some sites (for example Google and many banking or login pages) don't allow themselves to be shown inside other pages. If the box stays blank, that site can't be embedded.</p>
+</div>
+
+<div id="viewer">
+  <iframe id="frame" referrerpolicy="no-referrer-when-downgrade"
+    allow="fullscreen; autoplay; encrypted-media; picture-in-picture"></iframe>
+  <div id="hotzone"></div>
+  <div id="bar">
+    <button id="zoomOut" title="Zoom out">−</button>
+    <span id="zoomlabel">100%</span>
+    <button id="zoomIn" title="Zoom in">+</button>
+    <button id="reload" title="Reload the page">Reload</button>
+    <button id="change" title="Change the website">Change URL</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { url: "", zoom: 1 };
+  var settings = null; // Office document settings (saved inside the .pptx)
+
+  function normalise(raw) {
+    var u = (raw || "").trim();
+    if (!u) return null;
+    if (!/^[a-z]+:\/\//i.test(u)) u = "https://" + u;
+    // An https add-in can't show plain http pages, so upgrade them.
+    if (/^http:\/\//i.test(u)) u = "https://" + u.slice(7);
+    try {
+      var parsed = new URL(u);
+      if (parsed.protocol !== "https:") return null;
+      return parsed.href;
+    } catch (e) { return null; }
+  }
+
+  function save() {
+    if (!settings) return;
+    settings.set("url", state.url);
+    settings.set("zoom", state.zoom);
+    settings.saveAsync(function (r) {
+      if (r.status !== Office.AsyncResultStatus.Succeeded) {
+        console.log("Web Embed: could not save settings", r.error);
+      }
+    });
+  }
+
+  function applyZoom() {
+    var f = $("frame"), z = state.zoom;
+    // Scale the page down/up while keeping it filling the box.
+    f.style.width = (100 / z) + "%";
+    f.style.height = (100 / z) + "%";
+    f.style.transform = "scale(" + z + ")";
+    $("zoomlabel").textContent = Math.round(z * 100) + "%";
+  }
+
+  function showViewer() {
+    $("setup").style.display = "none";
+    $("viewer").style.display = "block";
+    if ($("frame").getAttribute("src") !== state.url) $("frame").setAttribute("src", state.url);
+    applyZoom();
+  }
+
+  function showSetup(allowCancel) {
+    $("viewer").style.display = "none";
+    $("setup").style.display = "flex";
+    $("url").value = state.url || "";
+    $("cancel").style.display = allowCancel ? "inline-block" : "none";
+    $("msg").textContent = "";
+    $("url").focus();
+  }
+
+  function submit() {
+    var u = normalise($("url").value);
+    if (!u) { $("msg").textContent = "That doesn't look like a valid web address."; return; }
+    state.url = u;
+    save();
+    showViewer();
+  }
+
+  $("go").onclick = submit;
+  $("url").addEventListener("keydown", function (e) { if (e.key === "Enter") submit(); });
+  $("cancel").onclick = function () { if (state.url) showViewer(); };
+  $("change").onclick = function () { showSetup(true); };
+  $("reload").onclick = function () {
+    var f = $("frame"); f.setAttribute("src", "about:blank");
+    setTimeout(function () { f.setAttribute("src", state.url); }, 50);
+  };
+  $("zoomIn").onclick = function () { state.zoom = Math.min(2, Math.round((state.zoom + 0.1) * 10) / 10); applyZoom(); save(); };
+  $("zoomOut").onclick = function () { state.zoom = Math.max(0.3, Math.round((state.zoom - 0.1) * 10) / 10); applyZoom(); save(); };
+
+  function start() {
+    if (settings) {
+      state.url = settings.get("url") || "";
+      state.zoom = Number(settings.get("zoom")) || 1;
+    }
+    if (state.url) showViewer(); else showSetup(false);
+  }
+
+  if (window.Office && Office.onReady) {
+    Office.onReady(function () {
+      try { settings = Office.context.document.settings; } catch (e) { settings = null; }
+      start();
+    });
+  } else {
+    start(); // Opened in a normal browser for testing
+  }
+})();
+</script>
+</body>
+</html>
